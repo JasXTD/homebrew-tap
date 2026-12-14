@@ -19,7 +19,9 @@ To remove the app, run `brew uninstall --cask jasxtd/tap/download-engine`. This 
 
 ## How updates work
 
-[Update Download Engine](https://github.com/JasXTD/homebrew-tap/actions/workflows/update.yml) checks the latest published release twice an hour at minutes 13 and 43 UTC. Publishing a release updates the tap on the next successful check. Users choose when to upgrade. GitHub may delay scheduled jobs or [disable them after 60 days of repository inactivity](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). The owner can re-enable the workflow and select **Run workflow** on `main` to check immediately.
+The owner's [release command](https://github.com/JasXTD/Download-Engine/blob/main/docs/github-release.md#publish-and-update-homebrew) starts [Update Download Engine](https://github.com/JasXTD/homebrew-tap/actions/workflows/update.yml) after publishing a stable release. The workflow checks the exact release ID, tag, commit and SHA-256 of the checksum file. Users choose when to upgrade.
+
+Only the owner can run the updater on `main`. If the release was published through the GitHub website, the owner can use **Run workflow** with all fields blank to check the latest stable release. There is no scheduled polling.
 
 The read-only job accepts an owner-published `vX.Y.Z` release from Download Engine’s main history. Each Mac ZIP and the checksum file must be uploaded by the owner. Both CPU builds must use the same channel. The job checks the actual ZIPs against GitHub’s asset digests and the release checksum file, then verifies the app’s identity, version, paths and executable architectures without running downloaded code. These checks share GitHub as their source of trust.
 

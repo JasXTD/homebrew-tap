@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -14,6 +15,10 @@ import zipfile
 spec = importlib.util.spec_from_file_location("sync", Path(__file__).with_name("sync.py"))
 sync = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sync)
+
+OWNER_RUN = dict(GITHUB_REPOSITORY=sync.TAP, GITHUB_REPOSITORY_ID=str(sync.TAP_ID),
+                 GITHUB_ACTOR_ID=str(sync.OWNER_ID), GITHUB_EVENT_NAME="workflow_dispatch",
+                 GITHUB_REF="refs/heads/main")
 
 
 def sample(version="3.23.0", suffix="-preview"):
@@ -120,11 +125,14 @@ class ReleaseTests(unittest.TestCase):
                 sync.changed(old, new, b"other", sums)
 
     def test_refuses_untrusted_context_before_network(self):
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "fork/homebrew-tap"}), \
-             patch.object(sys, "argv", ["sync"]), patch.object(sync, "api") as api:
-            with self.assertRaises(ValueError):
-                sync.main()
-            api.assert_not_called()
+        for invalid in (dict(GITHUB_REPOSITORY="fork/homebrew-tap"), dict(GITHUB_ACTOR_ID="1"),
+                        dict(GITHUB_REPOSITORY_ID="1"), dict(GITHUB_REF="refs/heads/other"),
+                        dict(GITHUB_EVENT_NAME="schedule"), dict(GITHUB_EVENT_NAME="pull_request")):
+            with self.subTest(invalid=invalid), patch.dict(os.environ, OWNER_RUN | invalid), \
+                 patch.object(sys, "argv", ["sync"]), patch.object(sync, "api") as api:
+                with self.assertRaises(ValueError):
+                    sync.main()
+                api.assert_not_called()
 
     def test_unmerged_tag(self):
         for status in ("behind", "diverged"):
@@ -140,20 +148,22 @@ class ReleaseTests(unittest.TestCase):
         expected = hashlib.sha256(candidate).hexdigest()
         sha = "d" * 40
         repo = dict(id=sync.APP_ID, owner=dict(id=sync.OWNER_ID), full_name=sync.APP, default_branch="main")
-        env = dict(GITHUB_REPOSITORY=sync.TAP, GITHUB_REPOSITORY_ID=str(sync.TAP_ID),
-                   GITHUB_ACTOR_ID=str(sync.OWNER_ID), GITHUB_EVENT_NAME="schedule",
-                   GITHUB_REF="refs/heads/main", GITHUB_SHA=sha)
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, OWNER_RUN, GITHUB_SHA=sha):
+            event = Path(tmp) / "event.json"
+            os.environ["GITHUB_EVENT_PATH"] = str(event)
             path = Path(tmp) / "cask.rb"
             path.write_bytes(old)
-            for digest, head in [(expected, sha), ("0" * 64, sha), (expected, "1" * 40)]:
+            for digest, head, tag in [(expected, sha, "v3.24.0"), ("0" * 64, sha, "v3.24.0"),
+                                      (expected, "1" * 40, "v3.24.0"), (expected, sha, "v3.23.0")]:
+                pins = dict(release_tag=tag, release_id="123", commit_sha=sha, manifest_sha256="c" * 64)
+                event.write_text(json.dumps({"inputs": pins}), encoding="utf-8")
                 responses = [repo, new, {"object": {"type": "commit", "sha": sha}},
                              {"status": "identical", "merge_base_commit": {"sha": sha}},
                              {"object": {"sha": head}}, {"commit": {"sha": "updated"}}]
                 with patch.object(sync, "api", side_effect=responses) as api, \
                      patch.object(sync, "Path", return_value=path), \
                      patch.object(sys, "argv", ["sync", "--publish", digest]):
-                    if digest == expected and head == sha:
+                    if digest == expected and head == sha and tag == new["tag_name"]:
                         with patch("builtins.print"):
                             sync.main()
                         where, payload = api.call_args.args

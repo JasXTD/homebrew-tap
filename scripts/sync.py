@@ -227,7 +227,7 @@ def main():
     env = os.environ
     require(env["GITHUB_REPOSITORY"] == TAP and env["GITHUB_REPOSITORY_ID"] == str(TAP_ID)
             and env["GITHUB_REF"] == "refs/heads/main"
-            and env["GITHUB_EVENT_NAME"] in ("schedule", "workflow_dispatch")
+            and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_ACTOR_ID"] == str(OWNER_ID), "Unexpected workflow context")
     upstream = api(APP)
     require(upstream["id"] == APP_ID and upstream["owner"]["id"] == OWNER_ID
@@ -239,13 +239,9 @@ def main():
     path = Path(PATH)
     original = path.read_bytes() if path.exists() else None
     update = changed(original, version, candidate, sums)
-    if not update and env["GITHUB_EVENT_NAME"] == "schedule":
-        print("Already current at", version)
-        return
     sha = check_tag(release["tag_name"])
-    if env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
-        with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
-            check_dispatch(json.load(event).get("inputs", {}), release, sha, sums)
+    with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+        check_dispatch(json.load(event).get("inputs", {}), release, sha, sums)
     digest = hashlib.sha256(candidate).hexdigest()
     if args.publish is None:
         with tempfile.TemporaryFile() as stream:
