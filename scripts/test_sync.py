@@ -24,7 +24,7 @@ def sample(version="3.23.0", suffix="-preview"):
     assets = [asset(f"DownloadEngine-{version}-macos-{arch}{suffix}.zip", char * 64)
               for arch, char in zip(sync.ARCHES, "ab")]
     assets.append(asset("SHA256SUMS-" + version, "c" * 64))
-    return dict(tag_name="v" + version, author=dict(id=sync.OWNER_ID), published_at="present",
+    return dict(id=123, tag_name="v" + version, author=dict(id=sync.OWNER_ID), published_at="present",
                 prerelease=False, draft=False, assets=assets)
 
 
@@ -46,6 +46,18 @@ def bundle(extra=None, version="3.23.0"):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_dispatch_pins_the_published_release(self):
+        release = sample()
+        sums = sync.release_plan(release)[3]
+        sha = "d" * 40
+        pins = dict(release_tag="v3.23.0", release_id="123", commit_sha=sha, manifest_sha256="c" * 64)
+        for valid in (pins, {}, dict.fromkeys(pins, "")):
+            sync.check_dispatch(valid, release, sha, sums)
+        for invalid in [None, {"ref": "other"}, {"release_tag": "v3.23.0"},
+                        *(pins | {key: "changed"} for key in pins)]:
+            with self.subTest(inputs=invalid), self.assertRaises(ValueError):
+                sync.check_dispatch(invalid, release, sha, sums)
+
     def test_channels(self):
         for suffix in ("", "-preview"):
             v, channel, macs, _ = sync.release_plan(sample(suffix=suffix))

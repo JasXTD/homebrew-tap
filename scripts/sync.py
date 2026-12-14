@@ -63,6 +63,17 @@ def check_tag(tag):
     comparison = api(f"{APP}/compare/{sha}...main?per_page=1")
     require(comparison["status"] in ("ahead", "identical") and
             comparison["merge_base_commit"]["sha"] == sha, "Release is outside main")
+    return sha
+
+
+def check_dispatch(inputs, release, sha, sums):
+    # The owner's manual Run workflow button may leave all fields empty.
+    # A release command must pin everything, in both the verifier and the writer.
+    expected = {"release_tag": release["tag_name"], "release_id": str(release["id"]),
+                "commit_sha": sha, "manifest_sha256": sums["digest"][7:]}
+    require(isinstance(inputs, dict) and inputs.keys() <= expected.keys() and
+            (all(value == "" for value in inputs.values()) or inputs == expected),
+            "Dispatch does not match the latest published release")
 
 
 def release_plan(release):
@@ -231,7 +242,10 @@ def main():
     if not update and env["GITHUB_EVENT_NAME"] == "schedule":
         print("Already current at", version)
         return
-    check_tag(release["tag_name"])
+    sha = check_tag(release["tag_name"])
+    if env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+            check_dispatch(json.load(event).get("inputs", {}), release, sha, sums)
     digest = hashlib.sha256(candidate).hexdigest()
     if args.publish is None:
         with tempfile.TemporaryFile() as stream:
@@ -242,10 +256,11 @@ def main():
                 download(asset, stream)
                 check_zip(stream, arch, version)
             print("Verified", asset["name"], asset["digest"])
-        if update:
-            with open(env["GITHUB_OUTPUT"], "a", encoding="ascii") as outputs:
+        with open(env["GITHUB_OUTPUT"], "a", encoding="ascii") as outputs:
+            print("version=" + version, file=outputs)
+            if update:
                 print("candidate=" + digest, file=outputs)
-        else:
+        if not update:
             print("Already current at", version)
         return
 

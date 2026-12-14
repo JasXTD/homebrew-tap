@@ -3,6 +3,19 @@ on:
   schedule:
     - cron: '13,43 * * * *'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (leave all four fields blank to verify latest)'
+        type: string
+      release_id:
+        description: 'GitHub release ID'
+        type: string
+      commit_sha:
+        description: 'Commit behind the release tag'
+        type: string
+      manifest_sha256:
+        description: 'SHA-256 of the release checksum file'
+        type: string
 
 permissions: {}
 concurrency:
@@ -22,6 +35,7 @@ jobs:
       contents: read
     outputs:
       candidate: ${{ steps.verify.outputs.candidate }}
+      version: ${{ steps.verify.outputs.version }}
     steps:
       - name: Read the exact tap revision
         shell: bash
@@ -74,6 +88,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     env:
+      EXPECTED_VERSION: ${{ needs.check.outputs.version }}
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_ANALYTICS: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -96,7 +111,7 @@ jobs:
           test -x "$app/Contents/Resources/tools/ffmpeg/ffmpeg"
           /usr/bin/lipo "$app/Contents/MacOS/de" -verify_arch "$(uname -m)"
           /usr/bin/codesign --verify --deep --strict "$app"
-          /usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"
+          test "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$EXPECTED_VERSION"
       - name: Verify Homebrew uninstall
         shell: bash
         run: |
