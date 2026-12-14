@@ -1,0 +1,105 @@
+name: Update Download Engine
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: download-engine-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      github.repository_id == '1496608747' && github.repository_owner_id == '268453345' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '268453345' &&
+      github.triggering_actor == 'JasXTD' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      candidate: ${{ steps.verify.outputs.candidate }}
+    steps:
+      - name: Read the exact tap revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/JasXTD/homebrew-tap.git "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Run regression tests without credentials
+        run: python3 -I -B scripts/test_sync.py
+      - name: Validate GitHub release, checksums and both app bundles
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/sync.py
+
+  publish:
+    needs: check
+    if: needs.check.outputs.candidate != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Read the exact tap revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/JasXTD/homebrew-tap.git "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Publish only the verified cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED: ${{ needs.check.outputs.candidate }}
+        run: python3 -I -B scripts/sync.py --publish "$VERIFIED"
+
+  install:
+    needs: [check, publish]
+    if: >-
+      !cancelled() && needs.check.result == 'success' &&
+      (needs.publish.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && needs.check.outputs.candidate == '' && needs.publish.result == 'skipped'))
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - name: Check the public tap using the runner's Homebrew
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew --version
+          cask=jasxtd/tap/download-engine
+          app="/Applications/Download Engine.app"
+          test ! -e "$app"
+          brew install --cask "$cask" || { echo "::error::Homebrew could not install the published cask"; exit 1; }
+      - name: Check the application and its native architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="/Applications/Download Engine.app"
+          test -x "$app/Contents/MacOS/de"
+          test -x "$app/Contents/Resources/tools/ffmpeg/ffmpeg"
+          /usr/bin/lipo "$app/Contents/MacOS/de" -verify_arch "$(uname -m)"
+          /usr/bin/codesign --verify --deep --strict "$app"
+          /usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"
+      - name: Verify Homebrew uninstall
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew uninstall --cask jasxtd/tap/download-engine
+          test ! -e "/Applications/Download Engine.app"
